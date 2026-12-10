@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.layout.BorderPane?>
+<BorderPane fx:id="root" prefWidth="1240.0" prefHeight="850.0"
+            xmlns:fx="http://javafx.com/fxml" fx:controller="com.example.demo.HelloController" />
