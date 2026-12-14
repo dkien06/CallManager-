@@ -43,4 +43,4 @@ Thumbs.db
 .env
 
 # Call history (uncomment if CSV contains private data)
-# data/calls/*.csv
+data/calls/*.csv

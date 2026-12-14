@@ -3,12 +3,15 @@ package com.example.demo.service;
 import com.example.demo.model.Call;
 import com.example.demo.model.CallStatus;
 import com.example.demo.model.Staff;
+import com.example.demo.model.StaffMonthlyStats;
 import com.example.demo.model.User;
 
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -31,6 +34,7 @@ public class CallManager implements AutoCloseable {
         return thread;
     });
     private final Map<String, ScheduledFuture<?>> scheduledEnds = new HashMap<>();
+    private ScheduledFuture<?> midnightRolloverTask;
     private boolean closed;
 
     public CallManager(int queueCapacity, CallHistoryRepository historyRepository) {
@@ -42,6 +46,8 @@ public class CallManager implements AutoCloseable {
         this.queueCapacity = queueCapacity;
         this.historyRepository = Objects.requireNonNull(historyRepository);
         this.clock = Objects.requireNonNull(clock);
+        ensureTodayFile();
+        scheduleMidnightRollover();
     }
 
     public synchronized void addStaff(Staff staff) {
@@ -123,6 +129,52 @@ public class CallManager implements AutoCloseable {
     public synchronized List<Staff> getStaff() { return List.copyOf(staffById.values()); }
     public int getQueueCapacity() { return queueCapacity; }
 
+    public String getCurrentHistoryFileName() {
+        return historyRepository.fileNameFor(now().toLocalDate());
+    }
+
+    public String getHistoryFileName(LocalDate date) {
+        return historyRepository.fileNameFor(date);
+    }
+
+    public List<LocalDate> getAvailableHistoryDates() throws IOException {
+        return historyRepository.findAvailableDates();
+    }
+
+    public List<Call> getHistoryByDate(LocalDate date) throws IOException {
+        return historyRepository.findByDate(date);
+    }
+
+    public List<StaffMonthlyStats> getMonthlyStaffStats(YearMonth month) throws IOException {
+        List<Call> calls = historyRepository.findByMonth(month);
+        Map<String, Duration> durationByStaff = new LinkedHashMap<>();
+        Map<String, Integer> countByStaff = new LinkedHashMap<>();
+        Map<String, String> knownNames;
+        synchronized (this) {
+            knownNames = new HashMap<>();
+            for (Staff staff : staffById.values()) {
+                knownNames.put(staff.getId(), staff.getName());
+            }
+        }
+        for (Call call : calls) {
+            Staff staff = call.getStaff();
+            Duration actual = call.getActualDuration();
+            if (staff == null || staff.getId().isBlank() || actual == null || actual.isNegative()) continue;
+            String staffId = staff.getId();
+            durationByStaff.merge(staffId, actual, Duration::plus);
+            countByStaff.merge(staffId, 1, Integer::sum);
+        }
+        List<StaffMonthlyStats> result = new ArrayList<>();
+        for (var entry : durationByStaff.entrySet()) {
+            String staffId = entry.getKey();
+            String staffName = knownNames.getOrDefault(staffId, staffId);
+            result.add(new StaffMonthlyStats(staffId, staffName, countByStaff.getOrDefault(staffId, 0), entry.getValue()));
+        }
+        result.sort(Comparator.comparing(StaffMonthlyStats::totalDuration).reversed()
+                .thenComparing(StaffMonthlyStats::staffId));
+        return List.copyOf(result);
+    }
+
     private void finishActive(String callId, CallStatus status) throws IOException {
         Call call = activeCalls.remove(callId);
         if (call == null) throw new IllegalArgumentException("Không tìm thấy cuộc gọi đang xử lý: " + callId);
@@ -197,7 +249,27 @@ public class CallManager implements AutoCloseable {
         }
         for (ScheduledFuture<?> future : scheduledEnds.values()) future.cancel(false);
         scheduledEnds.clear();
+        if (midnightRolloverTask != null) midnightRolloverTask.cancel(false);
         scheduler.shutdownNow();
+    }
+
+    private void ensureTodayFile() {
+        try {
+            historyRepository.ensureFileForDate(now().toLocalDate());
+        } catch (IOException e) {
+            System.err.println("Không thể khởi tạo tệp lịch sử hôm nay: " + e.getMessage());
+        }
+    }
+
+    private synchronized void scheduleMidnightRollover() {
+        if (closed) return;
+        LocalDateTime current = now();
+        LocalDateTime nextMidnight = current.toLocalDate().plusDays(1).atStartOfDay();
+        long delayNanos = Math.max(1_000_000L, Duration.between(current, nextMidnight).toNanos());
+        midnightRolloverTask = scheduler.schedule(() -> {
+            ensureTodayFile();
+            scheduleMidnightRollover();
+        }, delayNanos, TimeUnit.NANOSECONDS);
     }
 
     private void saveOnClose(Call call) {

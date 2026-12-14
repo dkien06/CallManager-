@@ -10,17 +10,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.Duration;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 
 public class CsvCallHistoryRepository implements CallHistoryRepository {
     private static final DateTimeFormatter FILE_DATE = DateTimeFormatter.ofPattern("yyMMdd");
-    private static final String LEGACY_HEADER = "callId,receivedTime,customerName,phoneNumber,startTime,endTime,staffId,status";
-    private static final String HEADER = LEGACY_HEADER + ",scheduledDuration,actualDuration";
+    private static final String HEADER =
+            "callId,receivedTime,customerName,phoneNumber,startTime,endTime,staffId,status,scheduledDuration,actualDuration";
     private final Path directory;
 
     public CsvCallHistoryRepository(Path directory) { this.directory = directory; }
@@ -29,8 +33,7 @@ public class CsvCallHistoryRepository implements CallHistoryRepository {
     public synchronized void save(Call call) throws IOException {
         Files.createDirectories(directory);
         Path file = fileFor(call.getReceivedTime().toLocalDate());
-        if (Files.exists(file) && Files.size(file) > 0) upgradeLegacyFile(file);
-        boolean needsHeader = !Files.exists(file) || Files.size(file) == 0;
+        boolean replaceFile = !Files.exists(file) || Files.size(file) == 0 || !hasCurrentHeader(file);
         List<String> fields = List.of(
                 csv(call.getId()), csv(call.getReceivedTime().toString()), csv(call.getUser().getName()),
                 csv(call.getUser().getPhoneNumber()), csv(value(call.getStartTime())), csv(value(call.getEndTime())),
@@ -38,8 +41,9 @@ public class CsvCallHistoryRepository implements CallHistoryRepository {
                 csv(call.getCallDuration() == null ? "" : call.getCallDuration().toString()),
                 csv(call.getActualDuration() == null ? "" : call.getActualDuration().toString()));
         try (var writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-            if (needsHeader) writer.write(HEADER + System.lineSeparator());
+                StandardOpenOption.CREATE,
+                replaceFile ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND)) {
+            if (replaceFile) writer.write(HEADER + System.lineSeparator());
             writer.write(String.join(",", fields));
             writer.write(System.lineSeparator());
         }
@@ -49,13 +53,13 @@ public class CsvCallHistoryRepository implements CallHistoryRepository {
     public synchronized List<Call> findByDate(LocalDate date) throws IOException {
         Path file = fileFor(date);
         if (!Files.exists(file)) return List.of();
-        List<Call> calls = new ArrayList<>();
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        if (lines.isEmpty() || !HEADER.equals(lines.get(0).trim())) return List.of();
+        List<Call> calls = new ArrayList<>();
         for (int i = 1; i < lines.size(); i++) {
             List<String> row = parseCsv(lines.get(i));
-            if (row.size() < 8) continue;
-            Duration scheduledDuration = row.size() > 8 && !row.get(8).isBlank()
-                    ? Duration.parse(row.get(8)) : null;
+            if (row.size() < 10) continue;
+            Duration scheduledDuration = row.get(8).isBlank() ? null : Duration.parse(row.get(8));
             Call call = new Call(row.get(0), new User(row.get(2), row.get(3)),
                     LocalDateTime.parse(row.get(1)), CallStatus.valueOf(row.get(7)), scheduledDuration);
             if (!row.get(6).isBlank()) call.start(new Staff(row.get(6), row.get(6)), LocalDateTime.parse(row.get(4)));
@@ -65,31 +69,67 @@ public class CsvCallHistoryRepository implements CallHistoryRepository {
         return List.copyOf(calls);
     }
 
-    private Path fileFor(LocalDate date) { return directory.resolve(date.format(FILE_DATE) + ".csv"); }
+    @Override
+    public synchronized void ensureFileForDate(LocalDate date) throws IOException {
+        Files.createDirectories(directory);
+        Path file = fileFor(date);
+        if (!Files.exists(file) || Files.size(file) == 0 || !hasCurrentHeader(file)) {
+            try (var writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                writer.write(HEADER + System.lineSeparator());
+            }
+        }
+    }
+
+    @Override
+    public synchronized List<LocalDate> findAvailableDates() throws IOException {
+        if (!Files.exists(directory)) return List.of();
+        List<LocalDate> dates = new ArrayList<>();
+        try (Stream<Path> files = Files.list(directory)) {
+            for (Path path : files.toList()) {
+                if (!Files.isRegularFile(path)) continue;
+                String name = path.getFileName().toString();
+                if (!name.endsWith(".csv") || name.length() != 10) continue;
+                String stem = name.substring(0, 6);
+                try {
+                    dates.add(LocalDate.parse(stem, FILE_DATE));
+                } catch (DateTimeParseException ignored) {
+                    // Ignore non-YYMMDD files.
+                }
+            }
+        }
+        dates.sort(Comparator.reverseOrder());
+        return List.copyOf(dates);
+    }
+
+    @Override
+    public synchronized List<Call> findByMonth(YearMonth month) throws IOException {
+        List<Call> calls = new ArrayList<>();
+        for (LocalDate date : findAvailableDates()) {
+            if (YearMonth.from(date).equals(month)) {
+                calls.addAll(findByDate(date));
+            }
+        }
+        return List.copyOf(calls);
+    }
+
+    @Override
+    public String fileNameFor(LocalDate date) {
+        return date.format(FILE_DATE) + ".csv";
+    }
+
+    private Path fileFor(LocalDate date) { return directory.resolve(fileNameFor(date)); }
     private static String value(LocalDateTime time) { return time == null ? "" : time.toString(); }
     private static String csv(String value) {
         String safe = value == null ? "" : value;
         return "\"" + safe.replace("\"", "\"\"") + "\"";
     }
 
-    private static void upgradeLegacyFile(Path file) throws IOException {
-        List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-        if (lines.isEmpty() || !lines.get(0).trim().equals(LEGACY_HEADER)) return;
-        List<String> upgraded = new ArrayList<>();
-        upgraded.add(HEADER);
-        for (int i = 1; i < lines.size(); i++) {
-            List<String> row = parseCsv(lines.get(i));
-            if (row.size() < 8) { upgraded.add(lines.get(i) + ",\"\",\"\""); continue; }
-            String actual = "";
-            if (!row.get(4).isBlank() && !row.get(5).isBlank()) {
-                try { actual = Duration.between(LocalDateTime.parse(row.get(4)), LocalDateTime.parse(row.get(5))).toString(); }
-                catch (RuntimeException ignored) { /* Retain the row and leave the derived duration empty. */ }
-            }
-            row.add("");
-            row.add(actual);
-            upgraded.add(String.join(",", row.stream().map(CsvCallHistoryRepository::csv).toList()));
+    private static boolean hasCurrentHeader(Path file) throws IOException {
+        try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String firstLine = reader.readLine();
+            return firstLine != null && HEADER.equals(firstLine.trim());
         }
-        Files.write(file, upgraded, StandardCharsets.UTF_8);
     }
 
     private static List<String> parseCsv(String line) {

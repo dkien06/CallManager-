@@ -101,3 +101,18 @@
 .active-staff { -fx-text-fill: #526275; -fx-font-size: 11px; }
 .active-timer { -fx-text-fill: #167b83; -fx-font-size: 11px; -fx-font-weight: bold; }
 .progress-bar { -fx-accent: #d99b37; }
+.file-badge {
+    -fx-text-fill: #176d76;
+    -fx-background-color: #e8f2f4;
+    -fx-padding: 8 12 8 12;
+    -fx-background-radius: 16;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.combo-box, .date-picker {
+    -fx-background-color: #f9fbfd;
+    -fx-border-color: #dce4ed;
+    -fx-border-radius: 7;
+    -fx-background-radius: 7;
+    -fx-font-size: 12px;
+}
