@@ -116,3 +116,27 @@
     -fx-background-radius: 7;
     -fx-font-size: 12px;
 }
+.combo-box-popup .list-view {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #dce4ed;
+    -fx-border-radius: 7;
+    -fx-background-radius: 7;
+    -fx-padding: 4;
+    -fx-effect: dropshadow(gaussian, rgba(36, 55, 80, 0.12), 12, 0, 0, 4);
+}
+.combo-box-popup .list-cell {
+    -fx-background-color: transparent;
+    -fx-text-fill: #182536;
+    -fx-padding: 7 12 7 12;
+    -fx-background-radius: 5;
+}
+.combo-box-popup .list-cell:filled:hover {
+    -fx-background-color: #edf6f6;
+    -fx-text-fill: #167b83;
+}
+.combo-box-popup .list-cell:filled:selected,
+.combo-box-popup .list-cell:filled:selected:hover {
+    -fx-background-color: #e8f2f4;
+    -fx-text-fill: #176d76;
+    -fx-font-weight: bold;
+}

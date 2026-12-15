@@ -142,7 +142,7 @@ public class HelloController {
         LocalDate today = LocalDate.now();
         if (lastObservedDate != null && !today.equals(lastObservedDate)) {
             lastObservedDate = today;
-            historyPageView.updateCurrentFileBadge();
+
             if (root.getCenter() == historyPageView.getView()) {
                 historyPageView.refreshAll();
             }

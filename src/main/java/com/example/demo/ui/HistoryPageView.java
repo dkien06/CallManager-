@@ -48,7 +48,6 @@ public class HistoryPageView {
     private FilteredList<Call> filteredDailyHistory;
     private ListView<LocalDate> historyDateList;
     private DatePicker historyDatePicker;
-    private Label currentFileBadge;
     private Label daySummaryLabel;
     private ComboBox<Integer> monthBox;
     private Spinner<Integer> yearSpinner;
@@ -65,15 +64,7 @@ public class HistoryPageView {
         return view;
     }
 
-    public void updateCurrentFileBadge() {
-        if (currentFileBadge != null) {
-            currentFileBadge.setText("Tệp hôm nay: data/calls/" + callManager.getCurrentHistoryFileName()
-                    + " · tự chuyển 00:00");
-        }
-    }
-
     public void refreshAll() {
-        updateCurrentFileBadge();
         Task<List<LocalDate>> task = new Task<>() {
             @Override
             protected List<LocalDate> call() throws Exception {
@@ -110,14 +101,11 @@ public class HistoryPageView {
         intro.getStyleClass().add("subtitle");
         VBox titles = new VBox(4, heading, intro);
 
-        currentFileBadge = new Label();
-        currentFileBadge.getStyleClass().add("file-badge");
-        updateCurrentFileBadge();
+
 
         BorderPane topBar = new BorderPane();
         topBar.setLeft(titles);
-        topBar.setRight(currentFileBadge);
-        BorderPane.setAlignment(currentFileBadge, Pos.CENTER_RIGHT);
+
 
         TabPane tabs = new TabPane();
         tabs.getStyleClass().add("data-tabs");
@@ -257,7 +245,7 @@ public class HistoryPageView {
             updateMonthSummaryLabel();
         });
 
-        Button reloadStats = new Button("↻  Cập nhật thống kê");
+        Button reloadStats = new Button("Cập nhật thống kê");
         reloadStats.getStyleClass().add("primary-button");
         reloadStats.setOnAction(event -> loadMonthlyStats());
 
